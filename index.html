@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>BriefReady</title>
+<style>
+  body{margin:0;padding:16px;font:16px/1.5 system-ui,sans-serif;background:#04182b;color:#eef4f8}
+  main{max-width:760px;margin:auto}
+  h1 span,h2{color:#3cc3d3}
+  textarea{box-sizing:border-box;width:100%;min-height:150px;padding:12px;font:inherit;border-radius:8px;border:1px solid #2a5a75;background:#fff;color:#111}
+  button{padding:10px 16px;margin:8px 8px 0 0;font:inherit;border:0;border-radius:8px;background:#3cc3d3;color:#04182b;cursor:pointer}
+  .card{background:#0b2740;border-radius:8px;padding:12px;margin:8px 0;overflow-wrap:anywhere}
+  button.card{display:block;width:100%;text-align:left;color:inherit}
+  .tag{font-weight:700}.Confirmed{color:#6ee7a0}.Unclear{color:#ffd166}.Missing{color:#ff8f8f}
+  #original{white-space:pre-wrap}mark{background:#ffd166}
+  label{display:block}
+</style>
+</head>
+<body>
+<main>
+  <h1>Brief<span>Ready</span></h1>
+  <p>Paste a client request. Your text stays in this browser and is not saved.</p>
+  <textarea id="input" aria-label="Client request" placeholder="Paste the client request here"></textarea>
+  <button id="go">Analyze</button><button id="sample">Try a sample</button>
+  <p id="status" role="status"></p>
+  <section id="results" hidden>
+    <h2>Readiness: <span id="score"></span></h2><progress id="meter" max="100" style="width:100%" aria-label="Decisions settled"></progress>
+    <h2>Original request</h2><div id="original" class="card"></div>
+    <h2>Review</h2><p>Tap a point to highlight its source.</p><div id="points"></div>
+    <h2>Editable brief</h2><textarea id="brief" aria-label="Project brief" style="min-height:340px"></textarea>
+    <button data-copy="brief">Copy brief</button>
+    <h2>Client answers</h2><p>Record each reply, then update the brief.</p><div id="answers"></div><button id="apply">Update brief with answers</button>
+    <h2>Deliverables checklist</h2><div id="checklist" class="card"></div>
+    <h2>Questions for the client (priority order)</h2><textarea id="questions" aria-label="Client questions" style="min-height:260px"></textarea>
+    <button data-copy="questions">Copy questions</button>
+  </section>
+</main>
+<script src="engine.js"></script>
+<script>
+const $ = id => document.getElementById(id);
+const el = (tag, text, cls) => { const e = document.createElement(tag); e.textContent = text; if (cls) e.className = cls; return e; };
+let analyzed = null, generated = '', current = null, answers = {};
+const edited = () => analyzed !== null && $('brief').value + $('questions').value !== generated;
+function score() { const n = BriefReady.readiness(current, answers); $('meter').value = n; $('score').textContent = n + '% of key decisions settled'; }
+
+function highlight(text, p) {
+  const m = el('mark', text.slice(p.start, p.end));
+  $('original').replaceChildren(text.slice(0, p.start), m, text.slice(p.end));
+  m.scrollIntoView({ block: 'center' });
+}
+
+function run() {
+  const text = $('input').value;
+  if (!text.trim()) { $('status').textContent = 'Paste a request first.'; return; }
+  if ((edited() || Object.values(answers).some(v => v.trim())) && !confirm('Analyzing again replaces your edits. Continue?')) return;
+  const r = BriefReady.analyze(text);
+  analyzed = text; current = r; answers = {};
+  $('answers').replaceChildren(...r.questions.map(q => {
+    const l = el('label', q.text, 'card'), i = document.createElement('textarea');
+    i.style.minHeight = '56px'; i.oninput = () => answers[q.text] = i.value; l.append(i); return l;
+  }));
+  score();
+  $('original').textContent = text;
+  $('points').replaceChildren(
+    ...r.conflicts.map(c => el('div', 'Conflict: ' + c, 'card Missing')),
+    ...r.points.map(p => {
+      const b = el('button', '', 'card');
+      b.append(el('span', p.status, 'tag ' + p.status), ' · ' + (p.categories.join(', ') || 'Not categorised'), el('div', '"' + p.text + '"'));
+      if (p.vague.length) b.append(el('small', 'Vague: ' + p.vague.join(', ')));
+      b.onclick = () => highlight(text, p);
+      return b;
+    }),
+    ...r.missing.map(m => { const d = el('div', '', 'card'); d.append(el('span', 'Missing', 'tag Missing'), ' · ' + m); return d; })
+  );
+  $('brief').value = BriefReady.brief(r);
+  $('questions').value = r.questions.map((q, i) => `${i + 1}. ${q.text}`).join('\n');
+  generated = $('brief').value + $('questions').value;
+  const items = r.points.filter(p => p.status === 'Confirmed' && !p.excluded && p.categories.some(c => c === 'Deliverables' || c === 'Features'));
+  $('checklist').replaceChildren(...(items.length ? items.map(p => {
+    const l = el('label', ''), c = document.createElement('input');
+    c.type = 'checkbox'; l.append(c, ' ' + p.text); return l;
+  }) : [el('p', 'To be confirmed')]));
+  $('results').hidden = false;
+  $('status').textContent = `${r.points.length} points reviewed, ${r.missing.length} missing decisions.`;
+}
+
+$('go').onclick = run;
+$('apply').onclick = () => {
+  if (edited() && !confirm('Updating replaces your manual edits. Continue?')) return;
+  $('brief').value = BriefReady.brief(current, answers);
+  generated = $('brief').value + $('questions').value;
+  score();
+  $('status').textContent = 'Brief updated with client answers.';
+  $('brief').scrollIntoView();
+};
+$('sample').onclick = () => {
+  $('input').value = "Hi,\nWe need a modern website for our bakery quickly. It should have 5 pages and a contact form.\nWe will provide the photos. Budget is Rs. 15,000.\nNo online payment for now, but maybe payment later.";
+  run();
+};
+document.querySelectorAll('[data-copy]').forEach(b => b.onclick = async () => {
+  const box = $(b.dataset.copy);
+  try { await navigator.clipboard.writeText(box.value); $('status').textContent = b.textContent + ': done.'; b.textContent = b.textContent.replace('Copy', 'Copied'); setTimeout(() => b.textContent = b.textContent.replace('Copied', 'Copy'), 1500); }
+  catch { box.select(); $('status').textContent = 'Copy was blocked. The text is selected, so copy it manually.'; }
+});
+</script>
+</body>
+</html>
